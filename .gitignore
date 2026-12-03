@@ -8,3 +8,6 @@ node_modules/
 
 .env
 dist/
+
+# Local listening store (in CI it is in the Actions cache)
+.data/

@@ -1,36 +1,65 @@
-name: update-chart
+name: update-gists
 on:
   schedule:
     - cron: "0 8 * * *"
   push:
     branches:
-      - master
+      - main
   workflow_dispatch:
+    inputs:
+      rebuild:
+        description: Ignore the cached store and read the full history again
+        type: boolean
+        default: false
+
+permissions:
+  contents: read
+
+# Two runs at the same time would save two different stores.
+concurrency:
+  group: update-gists
+
 jobs:
-  weekly-listens:
+  update:
     runs-on: ubuntu-latest
+    # The first run reads the full history, which can take some minutes.
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
       - uses: oven-sh/setup-bun@v2
-        
-      - run: bun install
+
+      - run: bun install --frozen-lockfile
       - run: bun run build
-      - id: update_artists
-        continue-on-error: true
-        run: bun dist/index.js
+
+      # The store is only a cache of the history on Last.fm or ListenBrainz.
+      # If GitHub removes it (after 7 days with no runs), the next run reads the full history again.
+      - name: Restore the listening store
+        if: ${{ !inputs.rebuild }}
+        uses: actions/cache/restore@v6
+        with:
+          path: .data
+          key: listening-store-${{ github.run_id }}
+          restore-keys: listening-store-
+
+      - name: Sync history and update gists
+        run: bun dist/main.js
         env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
-          LASTFM_KEY: ${{ secrets.LASTFM_KEY }}
+          # "lastfm" or "listenbrainz". If empty: ListenBrainz when its username is set, else Last.fm.
+          MUSIC_SOURCE: ${{ vars.MUSIC_SOURCE }}
+          TIMEZONE: ${{ vars.TIMEZONE || 'Europe/London' }}
+          DATA_DIR: .data
+          LISTENBRAINZ_USERNAME: ${{ secrets.LISTENBRAINZ_USERNAME }}
+          LISTENBRAINZ_TOKEN: ${{ secrets.LISTENBRAINZ_TOKEN }}
           LASTFM_USERNAME: ${{ secrets.LASTFM_USERNAME }}
-          ARTISTS_GIST_ID: ${{ secrets.ARTISTS_GIST_ID }}
-      - id: update_analytics
-        continue-on-error: true
-        run: bun dist/analytics.js
-        env:
-          GH_TOKEN: ${{ secrets.GH_TOKEN }}
           LASTFM_KEY: ${{ secrets.LASTFM_KEY }}
-          LASTFM_USERNAME: ${{ secrets.LASTFM_USERNAME }}
-          ANALYTICS_GIST_ID: ${{ secrets.ANALYTICS_GIST_ID }}
-      - name: Fail if both updates fail
-        if: ${{ steps.update_artists.outcome == 'failure' && steps.update_analytics.outcome == 'failure' }}
-        run: exit 1
+          GH_TOKEN: ${{ secrets.GH_TOKEN }}
+          SOUNDTRACK_GIST_ID: ${{ secrets.SOUNDTRACK_GIST_ID || secrets.ARTISTS_GIST_ID }}
+          TIME_CAPSULE_GIST_ID: ${{ secrets.TIME_CAPSULE_GIST_ID || secrets.ANALYTICS_GIST_ID }}
+
+      # Also after a failure: a long first sync keeps the history that it has read.
+      - name: Save the listening store
+        if: ${{ always() && hashFiles('.data/**/meta.json') != '' }}
+        uses: actions/cache/save@v6
+        with:
+          path: .data
+          key: listening-store-${{ github.run_id }}-${{ github.run_attempt }}

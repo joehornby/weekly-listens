@@ -1,10 +1,10 @@
 name: weekly-listens
 author: Joe Hornby
-description: GitHub Action to post top artists from the last 7 days from Last.fm to a Gist
+description: Show your weekly listening and a time capsule in pinned GitHub gists
 
 runs:
   using: node20
-  main: ./dist/index.js
+  main: ./dist/main.js
 
 branding:
   icon: headphones
